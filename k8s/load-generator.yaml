@@ -1,0 +1,45 @@
+# Simple load generator to create traces
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: load-generator
+  namespace: otel-demo
+  labels:
+    app: load-generator
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: load-generator
+  template:
+    metadata:
+      labels:
+        app: load-generator
+    spec:
+      containers:
+        - name: load-generator
+          image: curlimages/curl:latest
+          command:
+            - /bin/sh
+            - -c
+            - |
+              echo "Starting load generator..."
+              while true; do
+                # Call different endpoints to generate varied traces
+                curl -s http://otel-demo-app.otel-demo.svc.cluster.local/api/hello?name=OTelUser
+                sleep 1
+                curl -s http://otel-demo-app.otel-demo.svc.cluster.local/api/work
+                sleep 1
+                curl -s http://otel-demo-app.otel-demo.svc.cluster.local/api/chain?depth=3
+                sleep 2
+                curl -s http://otel-demo-app.otel-demo.svc.cluster.local/api/risky
+                sleep 1
+              done
+          resources:
+            requests:
+              memory: "32Mi"
+              cpu: "50m"
+            limits:
+              memory: "64Mi"
+              cpu: "100m"
+

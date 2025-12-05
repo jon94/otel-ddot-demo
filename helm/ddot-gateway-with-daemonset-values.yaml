@@ -1,0 +1,122 @@
+# DDOT Collector Gateway + DaemonSet Values
+# This is an alternative setup that includes both:
+# - DaemonSet: Collects from all nodes
+# - Gateway: Centralized processing before sending to Datadog
+# Docs: https://docs.datadoghq.com/opentelemetry/setup/ddot_collector/install/kubernetes_gateway/
+
+targetSystem: "linux"
+
+# Datadog credentials
+datadog:
+  apiKey: ""  # Set via: --set datadog.apiKey=$DD_API_KEY
+  appKey: ""  # Set via: --set datadog.appKey=$DD_APP_KEY
+  site: "datadoghq.com"
+  
+  # Enable OTEL Collector in the DaemonSet agents
+  otelCollector:
+    enabled: true
+    # DaemonSet agents forward to gateway
+    config: |
+      receivers:
+        otlp:
+          protocols:
+            grpc:
+              endpoint: "localhost:4317"
+            http:
+              endpoint: "localhost:4318"
+      
+      exporters:
+        otlp:
+          endpoint: ${env:DD_OTEL_GATEWAY_ENDPOINT}
+          tls:
+            insecure: true
+      
+      service:
+        pipelines:
+          traces:
+            receivers: [otlp]
+            exporters: [otlp]
+          metrics:
+            receivers: [otlp]
+            exporters: [otlp]
+          logs:
+            receivers: [otlp]
+            exporters: [otlp]
+
+# Enable DaemonSet agents
+agents:
+  enabled: true
+  
+clusterAgent:
+  enabled: true
+
+# Gateway configuration
+otelAgentGateway:
+  enabled: true
+  replicas: 3
+  
+  resources:
+    requests:
+      memory: "512Mi"
+      cpu: "500m"
+    limits:
+      memory: "1Gi"
+      cpu: "1000m"
+  
+  ports:
+    - containerPort: 4317
+      name: otel-grpc
+      protocol: TCP
+    - containerPort: 4318
+      name: otel-http
+      protocol: TCP
+  
+  config: |
+    receivers:
+      otlp:
+        protocols:
+          grpc:
+            endpoint: "0.0.0.0:4317"
+          http:
+            endpoint: "0.0.0.0:4318"
+    
+    processors:
+      batch:
+        timeout: 10s
+        send_batch_size: 1000
+      memory_limiter:
+        check_interval: 1s
+        limit_percentage: 80
+        spike_limit_percentage: 25
+      resource:
+        attributes:
+          - key: deployment.environment
+            value: sandbox
+            action: upsert
+    
+    exporters:
+      datadog:
+        api:
+          key: ${env:DD_API_KEY}
+          site: ${env:DD_SITE}
+        traces:
+          span_name_as_resource_name: true
+    
+    connectors:
+      datadog/connector:
+    
+    service:
+      pipelines:
+        traces:
+          receivers: [otlp]
+          processors: [memory_limiter, batch, resource]
+          exporters: [datadog, datadog/connector]
+        metrics:
+          receivers: [otlp, datadog/connector]
+          processors: [memory_limiter, batch]
+          exporters: [datadog]
+        logs:
+          receivers: [otlp]
+          processors: [memory_limiter, batch]
+          exporters: [datadog]
+

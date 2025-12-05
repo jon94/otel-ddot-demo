@@ -1,0 +1,134 @@
+# DDOT Collector Gateway Values
+# This deploys the Datadog Distribution of OpenTelemetry Collector in gateway mode
+# Docs: https://docs.datadoghq.com/opentelemetry/setup/ddot_collector/install/kubernetes_gateway/
+
+targetSystem: "linux"
+
+# Datadog credentials - set these via --set or environment variables
+datadog:
+  apiKey: ""  # Set via: --set datadog.apiKey=$DD_API_KEY
+  appKey: ""  # Set via: --set datadog.appKey=$DD_APP_KEY
+  site: "datadoghq.com"  # Change to your Datadog site (e.g., datadoghq.eu, us3.datadoghq.com)
+  
+  # Enable the OTEL Collector in the Datadog Agent (DaemonSet)
+  otelCollector:
+    enabled: true
+
+# Disable standard agents - we're using gateway mode
+agents:
+  enabled: false
+
+clusterAgent:
+  enabled: false
+
+# DDOT Gateway Configuration
+otelAgentGateway:
+  enabled: true
+  replicas: 2
+  
+  # Resource configuration
+  resources:
+    requests:
+      memory: "256Mi"
+      cpu: "250m"
+    limits:
+      memory: "512Mi"
+      cpu: "500m"
+  
+  # Expose OTLP ports for receiving telemetry
+  ports:
+    - containerPort: 4317
+      name: otel-grpc
+      protocol: TCP
+    - containerPort: 4318
+      name: otel-http
+      protocol: TCP
+  
+  # DDOT Collector configuration
+  # This defines the receivers, processors, and exporters
+  config: |
+    receivers:
+      # OTLP receiver - receives traces, metrics, logs from instrumented apps
+      otlp:
+        protocols:
+          grpc:
+            endpoint: "0.0.0.0:4317"
+          http:
+            endpoint: "0.0.0.0:4318"
+    
+    processors:
+      # Batch processor - batches telemetry for efficient export
+      batch:
+        timeout: 10s
+        send_batch_size: 1000
+        send_batch_max_size: 1500
+      
+      # Memory limiter - prevents OOM
+      memory_limiter:
+        check_interval: 1s
+        limit_percentage: 80
+        spike_limit_percentage: 25
+      
+      # Resource processor - adds common attributes
+      resource:
+        attributes:
+          - key: deployment.environment
+            value: sandbox
+            action: upsert
+    
+    exporters:
+      # Datadog exporter - sends data to Datadog
+      datadog:
+        api:
+          key: ${env:DD_API_KEY}
+          site: ${env:DD_SITE}
+        traces:
+          span_name_as_resource_name: true
+          trace_buffer: 500
+        metrics:
+          histograms:
+            mode: distributions
+    
+    # Connector for trace-derived metrics
+    connectors:
+      datadog/connector:
+    
+    service:
+      pipelines:
+        # Traces pipeline
+        traces:
+          receivers: [otlp]
+          processors: [memory_limiter, batch, resource]
+          exporters: [datadog, datadog/connector]
+        
+        # Metrics pipeline (including trace-derived metrics)
+        metrics:
+          receivers: [otlp, datadog/connector]
+          processors: [memory_limiter, batch]
+          exporters: [datadog]
+        
+        # Logs pipeline
+        logs:
+          receivers: [otlp]
+          processors: [memory_limiter, batch]
+          exporters: [datadog]
+      
+      telemetry:
+        logs:
+          level: info
+        metrics:
+          address: 0.0.0.0:8888
+
+  # Autoscaling configuration (optional - uncomment to enable)
+  # autoscaling:
+  #   enabled: true
+  #   minReplicas: 2
+  #   maxReplicas: 5
+  #   metrics:
+  #     - type: Resource
+  #       resource:
+  #         name: cpu
+  #         target:
+  #           type: Utilization
+  #           averageUtilization: 80
+
